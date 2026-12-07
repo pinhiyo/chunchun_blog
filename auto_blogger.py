@@ -31,8 +31,7 @@ API_KEY = os.environ.get("GEMINI_API_KEY")
 print("🔍 診断モード：環境変数のチェックを開始します...")
 if API_KEY:
     # セキュリティのため最初の2文字と長さだけ表示
-    key_prefix = API_KEY[:2] if len(API_KEY) > 2 else "??"
-    print(f"✅ GEMINI_API_KEY を検出しました（先頭: {key_prefix}... / 長さ: {len(API_KEY)}文字）")
+    print("✅ GEMINI_API_KEY を検出しました")
     
     try:
         genai.configure(api_key=API_KEY)
@@ -46,7 +45,7 @@ else:
     sys.exit(1)
 
 # ブログの設定とプロンプト
-# Ver.2.0 日常エピソード生成
+# Ver.2.1 無料枠節約版
 TOPICS = [
     "お笑いライブ", "新ネタ作り", "オーディションや賞レース", "芸人仲間との交流",
     "楽屋の日常", "先輩との交流", "後輩との交流", "ファンとの交流",
@@ -74,7 +73,7 @@ SYSTEM_PROMPT_TEMPLATE = """
 結末の方向性: {ending}
 テーマを主軸に、ほかの条件は自然に組み合わせる。合わない登場人物は無理に出さない。
 
-【直近30記事（古い順）】
+【最近3記事の抜粋と過去100記事までのタイトル】
 {past_posts_text}
 
 過去記事は人生の記録であり、模倣する見本ではない。過去の約束や伏線は必要なときだけ進展させる。既に済んだ出来事を初めてのように書かない。今日のテーマにふさわしい新しい具体的な出来事を創作する。
@@ -463,19 +462,28 @@ def generate_post(past_posts):
     today = datetime.now(JST).strftime("%Y年%m月%d日")
     mood, style, cast, ending = (random.choice(items) for items in (MOODS, STYLES, CASTS, ENDINGS))
     print(f"🎰 {today} / {topic} / {mood} / {style} / {cast} / {ending}")
-    past_posts_text = "\n\n".join(
-        f"日付: {post.get('date', '')}\nタイトル: {post.get('title', '')}\n本文: {post.get('content', '')}"
-        for post in reversed(past_posts[:30])
+    # 過去記事を短く渡し、入力サイズを制限する
+    recent = "\n\n".join(
+        f"日付: {post.get('date', '')}\nタイトル: {post.get('title', '')[:120]}\n本文抜粋: {post.get('content', '')[:700]}"
+        for post in reversed(past_posts[:3])
     ) or "まだ過去の記事はありません。"
+    titles = "\n".join(
+        str(post.get("title", ""))[:70] for post in past_posts[3:100]
+    )[:3500]
+    past_posts_text = recent + "\n\n以前の記事タイトル（重複回避用）:\n" + titles
     prompt = SYSTEM_PROMPT_TEMPLATE.format(today=today, topic=topic, mood=mood,
         style=style, cast=cast, ending=ending, past_posts_text=past_posts_text)
+    print(f"📊 入力文字数: {len(prompt)}（トークン数とは異なります）")
     old_titles = {post.get("title", "").strip() for post in past_posts}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         model = genai.GenerativeModel("gemini-flash-latest")
         for attempt in range(3):
             try:
-                response = model.generate_content(prompt)
+                response = model.generate_content(prompt, request_options={"retry": None, "timeout": 90})
+                usage = getattr(response, "usage_metadata", None)
+                if usage is not None:
+                    print(f"📊 API使用量: 入力={usage.prompt_token_count}, 出力={usage.candidates_token_count}, 合計={usage.total_token_count} tokens")
                 text = response.text.strip()
                 if text.startswith("```json"):
                     text = text[7:]
@@ -494,7 +502,19 @@ def generate_post(past_posts):
             except Exception as e:
                 print(f"⚠️ 生成エラー ({attempt + 1}/3): {e}")
                 if attempt < 2:
-                    time.sleep(5 * (attempt + 1))
+                    import re
+                    message = str(e)
+                    if "429" in message or "quota" in message.lower():
+                        # 分単位の制限がリセットされる時間を確保する
+                        match = re.search(r"retry in ([0-9.]+)s", message, re.I)
+                        delay = max(65, float(match.group(1)) + 2) if match else 65
+                        if delay > 120 or "per day" in message.lower():
+                            print("無料枠の制限が続いているため停止します。")
+                            return None
+                        print(f"⏳ 無料枠の制限: {delay:.0f}秒後に再試行")
+                        time.sleep(delay)
+                    else:
+                        time.sleep(5 * (attempt + 1))
     return None
 
 def download_image(prompt, filename):
