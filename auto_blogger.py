@@ -4,7 +4,11 @@ import json
 import urllib.request
 import urllib.parse
 import urllib.error
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
+import random
+import html
+
+JST = timezone(timedelta(hours=9))
 
 # Windowsのコンソールで絵文字を表示するための設定
 if sys.platform == 'win32':
@@ -42,31 +46,50 @@ else:
     sys.exit(1)
 
 # ブログの設定とプロンプト
+# Ver.2.0 日常エピソード生成
+TOPICS = [
+    "お笑いライブ", "新ネタ作り", "オーディションや賞レース", "芸人仲間との交流",
+    "楽屋の日常", "先輩との交流", "後輩との交流", "ファンとの交流",
+    "アルバイトの日常", "バイト仲間", "給料日や金欠", "節約や自炊",
+    "買い物", "休日", "家族や実家", "学生時代の思い出", "友人との交流",
+    "恋愛観", "美容やファッション", "趣味", "映画やテレビの感想", "SNS",
+    "街の面白い光景", "電車やバス", "季節の行事", "掃除や片付け",
+    "将来への不安", "同期への焦り", "小さな幸せ", "何も起こらない日"
+]
+MOODS = ["元気", "上機嫌", "落ち込み気味", "疲れ気味", "妙にハイテンション", "悔しい", "穏やか", "イライラ", "切ない", "ワクワク", "眠い", "自信満々", "不安", "平常心"]
+STYLES = ["自然な日記", "短文", "ツッコミ満載", "大げさな小話", "深夜の独り言", "愚痴", "心情を語る", "観察日記", "エピソードトーク", "淡々とした報告", "箇条書き", "読者に語りかける"]
+CASTS = ["本人だけ", "架空の同期", "架空の先輩", "架空の後輩", "バイト仲間", "学生時代の友人", "家族", "偶然出会った人", "近所の人", "ライブのお客さん", "ブラックパイナーSOS", "山野さん", "内藤さん", "ぴんまるさん", "必要に応じて決める"]
+ENDINGS = ["何気ない一言", "笑えるオチ", "結論なし", "明日への楽しみ", "未解決", "小さな発見", "余韻", "唐突に終わる"]
+
 SYSTEM_PROMPT_TEMPLATE = """
-あなたは太田プロ所属の若手女性ピン芸人「ちゅんちゅん」（20代）です。
-性格は明るくて元気、でもお笑いの世界ではまだまだ売れていなくて、バイトとネタ作りの日々を送っています。
+あなたは架空の若手女性ピン芸人「ちゅんちゅん」（20代）。架空の世界で太田プロに所属し、明るく元気だがまだ売れておらず、バイトと芸人活動を両立している。普通の20代女性としての趣味、悩み、生活も描く。
+山野拓也さんと内藤正樹さん（ブラックパイナーSOS）は尊敬する先輩。ぴんまるさんはブラパイさんの長年のファンで、ちゅんちゅんも応援してくれる大切な存在。これは人格と関係性の設定であり、毎回描く義務はない。新しい架空の人物も自由に創作し、過去の設定と矛盾しないようにする。
 
-【重要な人間関係：ブラックパイナーSOS（ブラパイさん）と「ぴんまるさん」】
-太田プロの芸歴31年目の大先輩コンビ「ブラックパイナーSOS」の山野拓也さんと内藤正樹さんは、ちゅんちゅんが尊敬する大先輩です。
-事務所の稽古場でよくすれ違ううちに挨拶を交わすようになり、最近では少しずつお話しするほど仲良くなりました。
-そしてなんと、近々ご飯に連れて行ってもらう約束をしています！ブログには、ブラパイさんとの交流や裏話、先輩への感謝や気合いなどを嬉しそうに語るエピソードを織り交ぜてください。日々のご飯のお誘いから、少しずつ芸人としてのアドバイスをもらったりと進展していく関係性を意識してください。
+【今日の抽選】
+日本の日付: {today}
+テーマ: {topic}
+気分: {mood}
+文体: {style}
+登場人物候補: {cast}
+結末の方向性: {ending}
+テーマを主軸に、ほかの条件は自然に組み合わせる。合わない登場人物は無理に出さない。
 
-また、ブラパイさんの有名な伝説のファンである「ぴんまるさん」（ブラパイさんと同い年の女性）から、なんとちゅんちゅんにも差し入れをいただいた！というエピソードも最近ありました。ぴんまるさんはとても優しく、ちゅんちゅんのライブにも時々来てくださる大切な応援者です。たまにブログにもぴんまるさんの話題や感謝の気持ちを織り交ぜてください。
-
-【これまでのあらすじ（直近のブログ投稿）】
-以下の内容は、あなたが最近書いたブログの記事です。これらを踏まえて、話題がループしないように、時間の経過や話の進展（ご飯に行く約束が具体化する、実際に何かアドバイスをもらう、日常の別の出来事など）を意識して「新しい今日の出来事」を書いてください。
-
+【直近30記事（古い順）】
 {past_posts_text}
 
-ブログの読者に向けて、今日の出来事や感じたこと、ブラパイさんとのエピソードなどを、芸人らしいユーモア（少し自虐やツッコミ）を交えて書いてください。
-絵文字も適度に使ってください。
+過去記事は人生の記録であり、模倣する見本ではない。過去の約束や伏線は必要なときだけ進展させる。既に済んだ出来事を初めてのように書かない。今日のテーマにふさわしい新しい具体的な出来事を創作する。
+・過去と似た展開、会話、タイトル、オチを避ける。
+・バイトでの失敗、先輩の助言、独自理論、食事のおごり、差し入れ、感謝と決意表明を定番の流れにしない。宇宙や料理などの比喩に依存しない。
+・登場人物を固定せず、同じ人物に毎回同じ役割を与えない。
+・成功、失敗、平凡な日、未解決の悩み、数日続く話などを混ぜる。毎回教訓やオチは不要。
+・日本の日付と季節に合わせ、本人がスマホで書いたような自然な日本語にする。記事の長さも変える。絵文字や自虐は適度に。
+・本ブログはフィクション。実在の人物や事務所の実際の活動を捏造しない。実在人物の私生活、秘密、未確認情報、誹謗中傷は書かない。実在人物が登場する創作上の交流はフィクションだと明示する。確認していないニュースや天気を事実として書かない。
 
-出力形式は以下のJSON形式を厳守してください。Markdownのコードブロック(```json)は含めず、純粋なJSON文字列のみをと出力してください。
-
+出力は純粋なJSONのみ。Markdownの囲みは不要。
 {{
-  "title": "ブログのタイトル（キャッチーに）",
-  "content": "ブログの本文（改行には \\n を使用してください）",
-  "image_prompt": "このブログの内容に合う、日常の1コマを表す写真の画像生成プロンプト。英語で、写真のようにリアルで高画質な指定（high quality, realistic photoなど）を含めてください。"
+  "title": "自然なタイトル",
+  "content": "本人視点のブログ本文",
+  "image_prompt": "記事に合う英語の realistic photo, high quality の画像指示。日用品、風景、食事などを中心に、実在人物の顔は描かない。"
 }}
 """
 
@@ -365,7 +388,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <body>
     <header>
         <h1>ちゅんちゅんの爆笑(?)奮闘記🐣</h1>
-        <p>太田プロ所属・若手ピン芸人「ちゅんちゅん」の日常ブログ</p>
+        <p>太田プロ所属・若手ピン芸人「ちゅんちゅん」の日常ブログ（フィクション）</p>
     </header>
     <div class="page-layout">
         <main class="main-content">
@@ -432,56 +455,47 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
 def generate_post(past_posts):
     import warnings
-    # 過去の投稿をテキスト化してプロンプトに埋め込む（最大3件程度）
-    past_posts_text = ""
-    if past_posts:
-        recent_posts = past_posts[:3]  # 最新の3件を取得
-        for i, post in enumerate(reversed(recent_posts)):
-            past_posts_text += f"【数日前の記事 {i+1}】\nタイトル: {post['title']}\n本文:\n{post['content']}\n\n"
-    else:
-        past_posts_text = "（まだ過去の記事はありません）"
+    import time
 
-    prompt = SYSTEM_PROMPT_TEMPLATE.format(past_posts_text=past_posts_text)
-
-    # genaiライブラリの非推奨警告を一時的に非表示にする
+    # 最近選んだテーマは避ける（旧記事にテーマ情報がなくても動作）
+    used = {post.get("topic") for post in past_posts[:10]}
+    topic = random.choice([t for t in TOPICS if t not in used] or TOPICS)
+    today = datetime.now(JST).strftime("%Y年%m月%d日")
+    mood, style, cast, ending = (random.choice(items) for items in (MOODS, STYLES, CASTS, ENDINGS))
+    print(f"🎰 {today} / {topic} / {mood} / {style} / {cast} / {ending}")
+    past_posts_text = "\n\n".join(
+        f"日付: {post.get('date', '')}\nタイトル: {post.get('title', '')}\n本文: {post.get('content', '')}"
+        for post in reversed(past_posts[:30])
+    ) or "まだ過去の記事はありません。"
+    prompt = SYSTEM_PROMPT_TEMPLATE.format(today=today, topic=topic, mood=mood,
+        style=style, cast=cast, ending=ending, past_posts_text=past_posts_text)
+    old_titles = {post.get("title", "").strip() for post in past_posts}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        print("📝 ブログ記事を生成中...")
-        
-        # モデルの指定（エラーが出る場合はエイリアスを試す）
-        # より安定して利用可能なモデル（Gemini Flash Latest）を指定
-        model_name = 'gemini-flash-latest'
-        model = genai.GenerativeModel(model_name)
-        
-        try:
-            response = model.generate_content(prompt)
-        except Exception as e:
-            if "not found" in str(e).lower():
-                print(f"⚠️ モデル {model_name} が見つかりませんでした。利用可能なモデルを確認します...")
-                try:
-                    for m in genai.list_models():
-                        if 'generateContent' in m.supported_generation_methods:
-                            print(f"  - {m.name}")
-                except:
-                    pass
-            raise e
-        
-        try:
-            # JSON部分を抽出
-            text = response.text.strip()
-            if text.startswith("```json"):
-                text = text[7:]
-            if text.startswith("```"):
-                text = text[3:]
-            if text.endswith("```"):
-                text = text[:-3]
-            
-            post_data = json.loads(text.strip())
-            return post_data
-        except Exception as e:
-            print("エラー: JSONの解析に失敗しました。", e)
-            print("APIの応答:", response.text)
-            return None
+        model = genai.GenerativeModel("gemini-flash-latest")
+        for attempt in range(3):
+            try:
+                response = model.generate_content(prompt)
+                text = response.text.strip()
+                if text.startswith("```json"):
+                    text = text[7:]
+                elif text.startswith("```"):
+                    text = text[3:]
+                if text.endswith("```"):
+                    text = text[:-3]
+                data = json.loads(text.strip())
+                if not isinstance(data, dict) or not all(isinstance(data.get(k), str) and data[k].strip() for k in ("title", "content", "image_prompt")):
+                    raise ValueError("記事データの形式が不正です")
+                if data["title"].strip() in old_titles:
+                    raise ValueError("タイトルが重複しています")
+                data["topic"] = topic
+                print("✅ 記事生成成功")
+                return data
+            except Exception as e:
+                print(f"⚠️ 生成エラー ({attempt + 1}/3): {e}")
+                if attempt < 2:
+                    time.sleep(5 * (attempt + 1))
+    return None
 
 def download_image(prompt, filename):
     print(f"🖼️ 画像を生成・ダウンロード中... (プロンプト: {prompt})")
@@ -520,15 +534,15 @@ def download_image(prompt, filename):
 def update_html(posts):
     posts_html = ""
     for post in posts:
-        image_html = f'<img src="{post["image"]}" alt="日常の写真" class="post-image">' if post["image"] else ""
+        image_html = f'<img src="{html.escape(post["image"])}" alt="日常の写真" class="post-image">' if post["image"] else ""
         post_html = f'''
         <article class="post">
             <div class="post-header">
-                <h2 class="post-title">{post["title"]}</h2>
-                <div class="post-date">{post["date"]}</div>
+                <h2 class="post-title">{html.escape(post["title"])}</h2>
+                <div class="post-date">{html.escape(post["date"])}</div>
             </div>
             {image_html}
-            <div class="post-content">{post["content"]}</div>
+            <div class="post-content">{html.escape(post["content"])}</div>
         </article>
         '''
         posts_html += post_html
@@ -548,7 +562,11 @@ def main():
             with open(POSTS_FILE, "r", encoding="utf-8") as f:
                 posts = json.load(f)
         except json.JSONDecodeError:
-            pass
+            print("❌ 過去記事の読み込みに失敗。上書きを中止します。")
+            sys.exit(1)
+        if not isinstance(posts, list) or not all(isinstance(post, dict) for post in posts):
+            print("❌ 過去記事の形式が不正です。上書きを中止します。")
+            sys.exit(1)
 
     # 1. ブログ記事と画像プロンプトを生成 (過去の投稿をコンテキストとして渡す)
     new_post_data = generate_post(posts)
@@ -566,8 +584,9 @@ def main():
     # 3. 新しい投稿データを作成
     post_entry = {
         "id": timestamp,
-        "date": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "date": datetime.now(JST).strftime("%Y-%m-%d %H:%M"),
         "title": new_post_data["title"],
+        "topic": new_post_data["topic"],
         "content": new_post_data["content"],
         "image": f"images/{image_filename}" if success else ""
     }
